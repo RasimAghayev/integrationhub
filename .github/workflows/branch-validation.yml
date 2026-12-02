@@ -12,8 +12,12 @@ jobs:
     steps:
       - name: Validate PR source branch for main
         if: github.base_ref == 'refs/heads/main'
+        env:
+          # The source branch name comes from whoever opens the pull request, and a
+          # ref may legally contain $(...) - so it is read as a value, not pasted in.
+          PR_HEAD_REF: ${{ github.head_ref }}
         run: |
-          head_ref="${{ github.head_ref }}"
+          head_ref="$PR_HEAD_REF"
           echo "PR head ref: $head_ref"
           if [[ "$head_ref" != "refs/heads/test" ]]; then
             echo "ERROR: main can only accept PRs from test branch"
@@ -23,8 +27,10 @@ jobs:
 
       - name: Validate PR source branch for test
         if: github.base_ref == 'refs/heads/test'
+        env:
+          PR_HEAD_REF: ${{ github.head_ref }}
         run: |
-          head_ref="${{ github.head_ref }}"
+          head_ref="$PR_HEAD_REF"
           echo "PR head ref: $head_ref"
           if [[ ! "$head_ref" =~ ^(refs/heads/feature/|refs/heads/preview|refs/heads/test)$ ]]; then
             echo "ERROR: test can only accept PRs from feature/*, preview, or test"
