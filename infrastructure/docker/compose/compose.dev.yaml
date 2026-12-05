@@ -2,7 +2,7 @@ version: "3.8"
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     container_name: integrationhub-postgres
     environment:
       POSTGRES_DB: integrationhub
