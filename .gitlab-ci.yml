@@ -1,7 +1,18 @@
 stages:
-  - validate
+  - build
+  - test
 
-validate:
-  image: alpine:3.20
+variables:
+  GOFLAGS: "-mod=mod"
+
+build:
+  stage: build
+  image: golang:1.24-bookworm
   script:
-    - echo CI_VALIDATION_OK
+    - go build ./...
+
+test:
+  stage: test
+  image: golang:1.24-bookworm
+  script:
+    - go test ./...
