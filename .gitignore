@@ -72,3 +72,11 @@ projects/info/state/locks/
 *.tar.gz
 *.zip
 .vagrant/
+
+# Repo standards: secrets and IDE artifacts (CLAUDE.md)
+!.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
