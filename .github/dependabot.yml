@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
+    cooldown: { default-days: 7 }
     schedule:
       interval: "weekly"
       day: "monday"
@@ -12,9 +13,9 @@ updates:
       prefix: "build(deps)"
       include: "scope"
     open-pull-requests-limit: 10
-
   - package-ecosystem: "docker"
     directory: "/"
+    cooldown: { default-days: 7 }
     schedule:
       interval: "weekly"
       day: "monday"
@@ -24,9 +25,9 @@ updates:
     commit-message:
       prefix: "build(deps-docker)"
     open-pull-requests-limit: 5
-
   - package-ecosystem: "github-actions"
     directory: "/"
+    cooldown: { default-days: 7 }
     schedule:
       interval: "weekly"
       day: "monday"
@@ -36,16 +37,3 @@ updates:
     commit-message:
       prefix: "ci(deps)"
     open-pull-requests-limit: 5
-
-  - package-ecosystem: "npm"
-    directory: "/web"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "UTC"
-    target-branch: "preview"
-    commit-message:
-      prefix: "build(deps)"
-      include: "scope"
-    open-pull-requests-limit: 10
