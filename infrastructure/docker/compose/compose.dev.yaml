@@ -77,8 +77,9 @@ services:
 
   server:
     build:
-      context: ./cmd/server
-      dockerfile: Dockerfile
+      # The Dockerfile copies go.mod/go.sum from the repository root.
+      context: ../../..
+      dockerfile: cmd/server/Dockerfile
     container_name: integrationhub-server
     environment:
       INTEGRATIONHUB_DB_HOST: postgres

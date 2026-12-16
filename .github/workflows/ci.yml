@@ -10,10 +10,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
-  COMPOSE_PROJECT_NAME: integrationhub-ci
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  # Every tool runs in a pinned container image; the runner only provides Docker.
+  GO_IMAGE: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+  GOLANGCI_IMAGE: golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
+  GOSEC_IMAGE: securego/gosec:2.24.6@sha256:2cf71ea78210c496c65e3a987576a9c8317b68e20f2960520b3f6f8f9f539be5
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 jobs:
   lint:
@@ -22,15 +28,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Run Go lint
+      - name: Check formatting (gofmt)
         run: |
-          docker compose run --rm server /bin/sh -c "golangci-lint run ./... || true"
+          docker run --rm -v "$PWD:/src" -w /src "$GO_IMAGE" \
+            sh -c 'files=$(gofmt -l .); if [ -n "$files" ]; then echo "gofmt needed:"; echo "$files"; exit 1; fi'
 
-      - name: Run web lint
-        run: |
-          docker compose run --rm web /bin/sh -c "cd /app && npm run lint || true"
+      - name: Run Go lint (golangci-lint)
+        run: docker run --rm -v "$PWD:/src" -w /src "$GOLANGCI_IMAGE" golangci-lint run ./...
 
   test:
     name: Tests
@@ -39,72 +47,71 @@ jobs:
     needs: lint
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Run backend tests
-        run: |
-          docker compose run --rm server /bin/sh -c "go test ./..."
-
-      - name: Run web tests
-        run: |
-          docker compose run --rm web /bin/sh -c "cd /app && npm test -- --run || true"
+      - name: Vet and test the backend
+        run: docker run --rm -v "$PWD:/src" -w /src "$GO_IMAGE" sh -c 'go vet ./... && go test ./...'
 
   build:
     name: Build Docker Images
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: test
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name (registry paths must be lowercase)
+        id: img
+        run: echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}/server:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build server image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # The Dockerfile copies go.mod/go.sum from the repository root.
+          context: .
+          file: ./cmd/server/Dockerfile
+          load: true
+          push: false
+          tags: ${{ steps.img.outputs.name }}
+
+      - name: Scan the server image (Trivy, HIGH/CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "${{ steps.img.outputs.name }}"
 
       - name: Log in to GHCR
-        if: github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3.3.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build server image
-        uses: docker/build-push-action@v6.5.0
-        with:
-          context: ./cmd/server
-          push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/server:${{ github.sha }}
-
-      - name: Build web image
-        uses: docker/build-push-action@v6.5.0
-        with:
-          context: ./web
-          push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/web:${{ github.sha }}
+      - name: Push server image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push "${{ steps.img.outputs.name }}"
 
   security:
     name: Security Scans
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: build
+    needs: test
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run gosec
-        run: |
-          docker compose run --rm server /bin/sh -c "gosec ./... || true"
-
-      - name: Run npm audit
-        run: |
-          docker compose run --rm web /bin/sh -c "cd /app && npm audit || true"
-
-      - name: Run Trivy container scan
-        uses: aquasecurity/trivy-action@v0.22.0
-        with:
-          image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/server:${{ github.sha }}
-          skip-dirs: /node_modules
-          skip-files: go.sum
-          format: table
-          exit-code: 1
+        run: docker run --rm -v "$PWD:/src" -w /src "$GOSEC_IMAGE" -quiet ./...

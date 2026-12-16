@@ -13,8 +13,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"github.com/redis/go-redis/v9"
 	"github.com/nats-io/nats.go"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -31,8 +31,10 @@ func main() {
 	router.Get("/readyz", handleReadyz)
 
 	srv := &http.Server{
-		Addr: addr,
-		Handler: router,
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second, // bounds slow-header (Slowloris) clients, gosec G112
+
 		BaseContext: func(net.Listener) context.Context {
 			return context.Background()
 		},
@@ -57,8 +59,8 @@ func main() {
 func handleRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{
-		"service":  "integrationhub",
-		"version":  "0.1.0",
+		"service": "integrationhub",
+		"version": "0.1.0",
 	})
 }
 
@@ -112,11 +114,13 @@ func checkPostgres(ctx context.Context) bool {
 	port := env("INTEGRATIONHUB_DB_PORT", "5432")
 	user := env("INTEGRATIONHUB_DB_USER", "integrationhub")
 	name := env("INTEGRATIONHUB_DB_NAME", "integrationhub")
-	dsn := "host=" + host + " port=" + port + " user=" + user + " dbname=" + name + " sslmode=disable connect_timeout=2s"
-	_, err := pgx.Connect(ctx, dsn)
+	// connect_timeout is whole seconds (libpq syntax).
+	dsn := "host=" + host + " port=" + port + " user=" + user + " dbname=" + name + " sslmode=disable connect_timeout=2"
+	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return false
 	}
+	defer func() { _ = conn.Close(ctx) }()
 	return true
 }
 
@@ -128,14 +132,14 @@ func checkRedis(ctx context.Context) bool {
 		ReadTimeout:  2 * time.Second,
 		WriteTimeout: 2 * time.Second,
 	})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	_, err := rdb.Ping(ctx).Result()
 	return err == nil
 }
 
 func checkNATS(ctx context.Context) bool {
 	url := env("INTEGRATIONHUB_NATS_URL", "nats://localhost:4222")
-	nc, err := nats.Connect(url, nats.ConnectTimeout(2*time.Second))
+	nc, err := nats.Connect(url, nats.Timeout(2*time.Second))
 	if err != nil {
 		return false
 	}
