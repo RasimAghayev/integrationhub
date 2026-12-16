@@ -15,4 +15,8 @@ COPY --from=builder /bin/server /bin/server
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 USER app
 EXPOSE 8080
+# Liveness probe: busybox wget ships with the alpine runtime stage; /readyz has no external dependencies.
+# The port follows INTEGRATIONHUB_SERVER_PORT like the server itself (default 8080).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -q --spider "http://127.0.0.1:${INTEGRATIONHUB_SERVER_PORT:-8080}/readyz" || exit 1
 ENTRYPOINT ["/bin/server"]
